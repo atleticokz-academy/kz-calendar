@@ -1098,13 +1098,36 @@ async function revertEdit(code){
   try{localStorage.removeItem('cal2627-edit')}catch(e){}
   document.body.classList.add('ro');showMO(false);$('#accbox').hidden=false;
   $('#accnote').textContent='Your change was not saved: this Claude account does not have edit access ('+(code||'no permission')+'). Ask the owner to give your email “Can edit” in Share.';
-  try{const r=await fetch('data.json?t='+Date.now(),{cache:'no-store'});if(r.ok){S=await r.json();S.matches=S.matches||[];if(!S.comps)S.comps=DEFAULT_COMPS.map(c=>({...c}));try{localStorage.removeItem(LSKEY)}catch(e){}render()}}catch(e){}
+  try{const d=await leerDatos();if(d){S=d;S.matches=S.matches||[];if(!S.comps)S.comps=DEFAULT_COMPS.map(c=>({...c}));try{localStorage.removeItem(LSKEY)}catch(e){}render()}}catch(e){}
 }
 $('#editme').onclick=()=>enableEdit(false);
+/* Unión app ↔ web del calendario. MISMA función en kazakhstan-atleti-app/index.html y kz-calendar/index.html: si cambias una, cambia la otra.
+   app = lo guardado en la app; web = data.json. app.webBase recuerda cómo estaba cada partido en la web la última vez, para saber quién lo cambió.
+   Si lo cambiaron los dos, vale lo de la app. Devuelve null si no hay nada nuevo. */
+const calHash=m=>{const t=JSON.stringify(Object.keys(m).filter(k=>k!=="log"&&m[k]!==""&&m[k]!=null&&m[k]!==false).sort().map(k=>[k,m[k]]));let h=0;for(let i=0;i<t.length;i++)h=(h*31+t.charCodeAt(i))>>>0;return h.toString(36)+"."+t.length};
+const calBaseDe=web=>Object.fromEntries((web.matches||[]).map(m=>[m.id,calHash(m)]));
+function calUnir(app,web){
+  if(!app||!web||!Array.isArray(web.matches)||!web.savedAt||(app.webAt||0)>=web.savedAt)return null;
+  const r=JSON.parse(JSON.stringify(app)),B=app.webBase,W=new Map(web.matches.map(m=>[m.id,m])),out=[],vistos=new Set();
+  /* sin webBase: la app copió la web del 9-nov-2026; si sigue siendo esa, solo se apunta la base */
+  if(B||web.savedAt!==1794225342396){
+    for(const m of r.matches||[]){vistos.add(m.id);const w=W.get(m.id),intacto=B&&B[m.id]===calHash(m);
+      if(!w){if(!intacto)out.push(m);continue}
+      out.push(intacto&&calHash(w)!==B[m.id]?{...w,...(m.log?{log:m.log}:{})}:m)}
+    for(const w of web.matches)if(!vistos.has(w.id)&&!(B&&B[w.id]===calHash(w)))out.push(w);
+    r.matches=out;const mas=(a,b,k)=>{const h=new Set((a||[]).map(k));return (a||[]).concat((b||[]).filter(x=>!h.has(k(x))))};
+    r.clubs=mas(r.clubs,web.clubs,x=>x);r.gens=mas(r.gens,web.gens,x=>x.id);r.comps=mas(r.comps,web.comps,x=>x.id);
+    if(web.xclubs){r.xclubs=r.xclubs||{};for(const c in web.xclubs)r.xclubs[c]=mas(r.xclubs[c],web.xclubs[c],x=>x)}
+    if(web.checks)r.checks=web.checks}
+  r.webBase=calBaseDe(web);r.webAt=web.savedAt;return r}
+/* Lo guardado en la app (publico/calendario, lectura pública y sin clave). Si no responde, queda data.json. */
+const APP_URL='https://firestore.googleapis.com/v1/projects/kazakhstan-atletico-app/databases/(default)/documents/publico/calendario';
+async function leerApp(){const c=new AbortController(),t=setTimeout(()=>c.abort(),5000);try{const r=await fetch(APP_URL,{cache:'no-store',signal:c.signal});if(!r.ok)return null;const j=await r.json(),d=JSON.parse(j.fields.json.stringValue);return d&&Array.isArray(d.matches)?d:null}catch(e){return null}finally{clearTimeout(t)}}
+async function leerDatos(){const [web,app]=await Promise.all([fetch('data.json?t='+Date.now(),{cache:'no-store'}).then(r=>r.ok?r.json():null).catch(()=>null),leerApp()]);if(!app)return web;const d=calUnir(app,web)||app;delete d.webBase;delete d.webAt;return d}
 async function boot(){
   fetch('crests.json').then(r=>r.ok?r.json():{}).then(j=>{CRESTS=j||{};render();renderClubs();if(tvOn)renderTV()}).catch(()=>{});
   let remote=null;
-  try{const r=await fetch('data.json?t='+Date.now(),{cache:'no-store'});if(r.ok)remote=await r.json()}catch(e){}
+  remote=await leerDatos();
   const local=readLocal();
   S=(local&&(!remote||(local.savedAt||0)>(remote.savedAt||0)))?local:(remote||local||S);
   if(!S.gens||!S.gens.length)S.gens=[2008,2009,2010,2011,2012,2013,2014,2015,2016,2017,2018,2019].map((y,i)=>({id:'g'+y,code:String(y).slice(2),name:'Age group '+y,color:FALLBACK_COLORS[i],filial:true}));
